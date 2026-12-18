@@ -69,6 +69,7 @@ if [[ ! -x "$monitor" ]] || ! git diff --quiet "$old_base" "$target" -- native/r
     --config 'source.crates-io.replace-with="local-mirror"' \
     --config "source.local-mirror.registry=\"sparse+http://127.0.0.1:$proxy_port/index/\""
   kill "$proxy_pid" 2>/dev/null || true
+  wait "$proxy_pid" 2>/dev/null || true
   trap - EXIT
 fi
 

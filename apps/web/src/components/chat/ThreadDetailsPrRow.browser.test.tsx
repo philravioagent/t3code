@@ -4,7 +4,9 @@ import {
   ProjectId,
   SourceControlProviderKind,
   ThreadId,
+  type EditorId,
   type PullRequestCheck,
+  type VcsRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { DraftId } from "~/composerDraftStore";
@@ -31,6 +33,8 @@ const state = vi.hoisted(() => ({
   projects: [] as unknown[],
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
+  editors: [] as EditorId[],
+  refs: [] as VcsRef[],
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -44,7 +48,10 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     new Map([
       [
         EnvironmentId.make("environment"),
-        { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
+        {
+          environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } },
+          availableEditors: state.editors,
+        },
       ],
     ])) as never,
   useProjects: (() => state.projects) as never,
@@ -52,6 +59,15 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
 }));
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
+vi.mock(import("~/state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("~/remoteOpen"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRemoteOpenState: () => ({ mode: "local-exec" }),
+}));
 
 const queryData = () => ({
   projectId: ProjectId.make("project"),
@@ -222,7 +238,20 @@ it("merges with the last selected merge method", async () => {
 });
 
 async function setup() {
-  state.perform.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  state.perform.mockReset().mockImplementation(async ({ input }: { input: object }) =>
+    "refKind" in input
+      ? {
+          _tag: "Success",
+          value: {
+            refs: state.refs,
+            isRepo: true,
+            hasPrimaryRemote: true,
+            nextCursor: null,
+            totalCount: state.refs.length,
+          },
+        }
+      : { _tag: "Success", value: undefined },
+  );
   state.checkoutError = null;
   state.newThread.mockReset().mockResolvedValue({
     draftId: DraftId.make("new-draft"),
@@ -242,6 +271,9 @@ async function setup() {
   state.projects = [];
   state.pullRequests = [];
   state.projectMergeMethods = {};
+  state.editors = [];
+  state.refs = [];
+  window.localStorage.clear();
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
@@ -344,4 +376,81 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
   const box = element.getBoundingClientRect();
   expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
   expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
+});
+
+const localRef = (name: string, worktreePath: string | null): VcsRef => ({
+  name,
+  current: false,
+  isDefault: false,
+  worktreePath,
+});
+
+const renderRepositoryRow = (screen: Awaited<ReturnType<typeof setup>>) =>
+  act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="Test PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+
+const editorOpens = () =>
+  state.perform.mock.calls.map(([command]) => command.input).filter((input) => "editor" in input);
+
+it("opens the worktree that already holds the pull request's branch in the preferred editor", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.refs = [
+    localRef("feature-two", "/worktrees/feature-two"),
+    localRef("feature", "/worktrees/feature"),
+  ];
+  await renderRepositoryRow(screen);
+  await userEvent.click(page.getByRole("button", { name: "Open #1 in VS Code" }));
+  await expect
+    .poll(editorOpens)
+    .toEqual([expect.objectContaining({ cwd: "/worktrees/feature", editor: "vscode" })]);
+  expect(state.prepareThread).not.toHaveBeenCalled();
+});
+
+it("checks the pull request out into a new worktree when none holds its branch, then opens that", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.refs = [localRef("feature", null)];
+  state.prepareThread.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      pullRequest: {
+        number: 1,
+        title: "Test PR",
+        url: "https://github.com/owner/repo/pull/1",
+        baseBranch: "main",
+        headBranch: "feature",
+        state: "open",
+      },
+      branch: "feature",
+      worktreePath: "/worktrees/new-feature",
+      isOnPullRequestHead: true,
+    },
+  });
+  await renderRepositoryRow(screen);
+  await userEvent.click(page.getByRole("button", { name: "Open #1 in VS Code" }));
+  await expect
+    .poll(editorOpens)
+    .toEqual([expect.objectContaining({ cwd: "/worktrees/new-feature", editor: "vscode" })]);
+  expect(state.prepareThread).toHaveBeenCalledWith({
+    reference: "https://github.com/owner/repo/pull/1",
+    mode: "worktree",
+  });
+});
+
+it("offers no editor button when the environment has no editor to open", async () => {
+  await using screen = await setup();
+  await renderRepositoryRow(screen);
+  expect(screen.container.querySelector('[aria-label^="Open #1 in"]')).toBeNull();
 });

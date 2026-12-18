@@ -5,7 +5,7 @@ import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-r
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { PullRequestWorktreeEditorButton } from "./PullRequestWorktreeEditorButton";
+import { usePullRequestWorktreeEditorButton } from "./PullRequestWorktreeEditorButton";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
@@ -171,6 +171,19 @@ export function ThreadDetailsPrRow({
     checks: detail?.checks ?? [],
   });
 
+  const editorButton = usePullRequestWorktreeEditorButton({
+    environmentId,
+    terminology,
+    target:
+      detail === null || project === null
+        ? null
+        : {
+            projectCwd: project.workspaceRoot,
+            number: detail.number,
+            url: detail.url,
+            headBranch: detail.headBranch,
+          },
+  });
   const [armedMergeHead, setArmedMergeHead] = useState<string>();
   const { actionPending, pendingAction, perform } = usePullRequestActionRunner({
     environmentId,
@@ -550,16 +563,6 @@ export function ThreadDetailsPrRow({
       </SharedTooltipTrigger>
     ) : null;
 
-  const editorButton =
-    detail !== null && project !== null ? (
-      <PullRequestWorktreeEditorButton
-        environmentId={environmentId}
-        projectCwd={project.workspaceRoot}
-        number={detail.number}
-        url={detail.url}
-        headBranch={detail.headBranch}
-      />
-    ) : null;
   const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
   const openRow = (text: string, part: "row" | "primary" | "heading") => (
     <SharedTooltipTrigger
@@ -597,7 +600,8 @@ export function ThreadDetailsPrRow({
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching || editorButton) ? (
+      {detail !== null &&
+      (showChecks || trailingAction !== null || watching || editorButton !== null) ? (
         <div className="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1">
           <div className="flex min-w-0 grow basis-36 flex-col">
             {openRow(detail.title, "heading")}

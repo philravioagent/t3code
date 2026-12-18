@@ -9727,6 +9727,7 @@
   "6e213186f9f6f071": "상위 항목 열기",
   "6a8616921745dc87": ["Open #", ["number"], " in ", ["editor"]],
   "8a4044e916d7fac7": ["Couldn't check out #", ["number"], " into a worktree"],
+  "4f0e59dc7ce975ba": ["Couldn't read the branches for #", ["number"]],
   "660cc8dae49b790d": "대기 중인 메시지를 보낼 수 없습니다",
   "c2d2854c41d42826": [
     [

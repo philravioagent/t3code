@@ -10197,6 +10197,7 @@
   "6e213186f9f6f071": "Open parent",
   "6a8616921745dc87": ["Open #", ["number"], " in ", ["editor"]],
   "8a4044e916d7fac7": ["Couldn't check out #", ["number"], " into a worktree"],
+  "4f0e59dc7ce975ba": ["Couldn't read the branches for #", ["number"]],
   "660cc8dae49b790d": "Could not send queued message",
   "c2d2854c41d42826": [
     [

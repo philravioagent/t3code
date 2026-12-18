@@ -10,6 +10,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { DraftId } from "~/composerDraftStore";
+import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -35,6 +36,8 @@ const state = vi.hoisted(() => ({
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
   editors: [] as EditorId[],
   refs: [] as VcsRef[],
+  refPages: null as VcsRef[][] | null,
+  refsFail: false,
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -238,20 +241,24 @@ it("merges with the last selected merge method", async () => {
 });
 
 async function setup() {
-  state.perform.mockReset().mockImplementation(async ({ input }: { input: object }) =>
-    "refKind" in input
-      ? {
-          _tag: "Success",
-          value: {
-            refs: state.refs,
-            isRepo: true,
-            hasPrimaryRemote: true,
-            nextCursor: null,
-            totalCount: state.refs.length,
-          },
-        }
-      : { _tag: "Success", value: undefined },
-  );
+  state.perform
+    .mockReset()
+    .mockImplementation(async ({ input }: { input: { cursor?: number } }) => {
+      if (!("refKind" in input)) return { _tag: "Success", value: undefined };
+      if (state.refsFail) return AsyncResult.failure(Cause.fail(new Error("git failed")));
+      const pages = state.refPages ?? [state.refs];
+      const index = input.cursor ?? 0;
+      return {
+        _tag: "Success",
+        value: {
+          refs: pages[index],
+          isRepo: true,
+          hasPrimaryRemote: true,
+          nextCursor: index + 1 < pages.length ? index + 1 : null,
+          totalCount: pages.flat().length,
+        },
+      };
+    });
   state.checkoutError = null;
   state.newThread.mockReset().mockResolvedValue({
     draftId: DraftId.make("new-draft"),
@@ -273,6 +280,8 @@ async function setup() {
   state.projectMergeMethods = {};
   state.editors = [];
   state.refs = [];
+  state.refPages = null;
+  state.refsFail = false;
   window.localStorage.clear();
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
@@ -418,26 +427,28 @@ it("opens the worktree that already holds the pull request's branch in the prefe
   expect(state.prepareThread).not.toHaveBeenCalled();
 });
 
+const preparedWorktree = (isOnPullRequestHead: boolean) => ({
+  _tag: "Success",
+  value: {
+    pullRequest: {
+      number: 1,
+      title: "Test PR",
+      url: "https://github.com/owner/repo/pull/1",
+      baseBranch: "main",
+      headBranch: "feature",
+      state: "open",
+    },
+    branch: "feature",
+    worktreePath: "/worktrees/new-feature",
+    isOnPullRequestHead,
+  },
+});
+
 it("checks the pull request out into a new worktree when none holds its branch, then opens that", async () => {
   await using screen = await setup();
   state.editors = ["vscode"];
   state.refs = [localRef("feature", null)];
-  state.prepareThread.mockResolvedValue({
-    _tag: "Success",
-    value: {
-      pullRequest: {
-        number: 1,
-        title: "Test PR",
-        url: "https://github.com/owner/repo/pull/1",
-        baseBranch: "main",
-        headBranch: "feature",
-        state: "open",
-      },
-      branch: "feature",
-      worktreePath: "/worktrees/new-feature",
-      isOnPullRequestHead: true,
-    },
-  });
+  state.prepareThread.mockResolvedValue(preparedWorktree(true));
   await renderRepositoryRow(screen);
   await userEvent.click(page.getByRole("button", { name: "Open #1 in VS Code" }));
   await expect
@@ -453,4 +464,61 @@ it("offers no editor button when the environment has no editor to open", async (
   await using screen = await setup();
   await renderRepositoryRow(screen);
   expect(screen.container.querySelector('[aria-label^="Open #1 in"]')).toBeNull();
+});
+
+it("finds the worktree for the pull request's branch on a later page of branches", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.refPages = [
+    [localRef("feature-two", "/worktrees/feature-two")],
+    [localRef("feature", "/worktrees/feature")],
+  ];
+  await renderRepositoryRow(screen);
+  await userEvent.click(page.getByRole("button", { name: "Open #1 in VS Code" }));
+  await expect
+    .poll(editorOpens)
+    .toEqual([expect.objectContaining({ cwd: "/worktrees/feature", editor: "vscode" })]);
+  expect(state.prepareThread).not.toHaveBeenCalled();
+});
+
+it("reports an error and creates no worktree when the branches cannot be read", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.refsFail = true;
+  await renderRepositoryRow(screen);
+  await userEvent.click(page.getByRole("button", { name: "Open #1 in VS Code" }));
+  await expect.poll(() => state.addToast.mock.calls.length).toBe(1);
+  expect(state.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  expect(state.prepareThread).not.toHaveBeenCalled();
+  expect(editorOpens()).toEqual([]);
+});
+
+it("reports an error and opens nothing when the pull request cannot be checked out", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.prepareThread.mockResolvedValue(
+    AsyncResult.failure(Cause.fail(new Error("checkout failed"))),
+  );
+  await renderRepositoryRow(screen);
+  await userEvent.click(page.getByRole("button", { name: "Open #1 in VS Code" }));
+  await expect.poll(() => state.addToast.mock.calls.length).toBe(1);
+  expect(state.addToast).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "error", title: "Couldn't check out #1 into a worktree" }),
+  );
+  expect(editorOpens()).toEqual([]);
+});
+
+it("warns when the new worktree could not be moved to the pull request's latest commit", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.prepareThread.mockResolvedValue(preparedWorktree(false));
+  await renderRepositoryRow(screen);
+  await userEvent.click(page.getByRole("button", { name: "Open #1 in VS Code" }));
+  await expect.poll(editorOpens).toHaveLength(1);
+  expect(state.addToast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "warning",
+      title: "Checked out, but not confirmed on the latest commit",
+    }),
+  );
 });

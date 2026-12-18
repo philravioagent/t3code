@@ -38,6 +38,7 @@ const state = vi.hoisted(() => ({
   refs: [] as VcsRef[],
   refPages: null as VcsRef[][] | null,
   refsFail: false,
+  headRepository: null as string | null,
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -82,6 +83,8 @@ const queryData = () => ({
   isDraft: state.isDraft,
   headSha: state.headSha,
   mergeability: "mergeable",
+  repository: "owner/repo",
+  headRepositoryNameWithOwner: state.headRepository,
   headBranch: "feature",
   baseBranch: "main",
   changedFiles: 1,
@@ -282,6 +285,7 @@ async function setup() {
   state.refs = [];
   state.refPages = null;
   state.refsFail = false;
+  state.headRepository = null;
   window.localStorage.clear();
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
@@ -521,4 +525,33 @@ it("warns when the new worktree could not be moved to the pull request's latest 
       title: "Checked out, but not confirmed on the latest commit",
     }),
   );
+});
+
+it("reads the branches fresh, so a worktree since switched to another branch is not opened", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.refs = [localRef("feature", "/worktrees/feature")];
+  await renderRepositoryRow(screen);
+  await userEvent.click(page.getByRole("button", { name: "Open #1 in VS Code" }));
+  await expect.poll(editorOpens).toHaveLength(1);
+  const reads = state.perform.mock.calls
+    .map(([command]) => command.input)
+    .filter((input) => "refKind" in input);
+  expect(reads[0]).toEqual(expect.objectContaining({ refresh: true }));
+});
+
+it("offers no editor button for a pull request from a fork, whose branch is named differently here", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.headRepository = "contributor/repo";
+  await renderRepositoryRow(screen);
+  expect(screen.container.querySelector('[aria-label^="Open #1 in"]')).toBeNull();
+});
+
+it("offers the editor button when the head repository is the same one, whatever its case", async () => {
+  await using screen = await setup();
+  state.editors = ["vscode"];
+  state.headRepository = "Owner/Repo";
+  await renderRepositoryRow(screen);
+  await expect.element(page.getByRole("button", { name: "Open #1 in VS Code" })).toBeVisible();
 });

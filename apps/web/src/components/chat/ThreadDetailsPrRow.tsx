@@ -85,6 +85,13 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
 
+const isFromFork = (detail: {
+  repository: string;
+  headRepositoryNameWithOwner?: string | null | undefined;
+}) =>
+  detail.headRepositoryNameWithOwner != null &&
+  detail.headRepositoryNameWithOwner.toLowerCase() !== detail.repository.toLowerCase();
+
 // A null checks response is settled; polling cannot find checks.
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag === "Success" && result.value === null;
@@ -175,7 +182,8 @@ export function ThreadDetailsPrRow({
     environmentId,
     terminology,
     target:
-      detail === null || project === null
+      // A fork's branch is checked out under another local name, which only the server resolves.
+      detail === null || project === null || isFromFork(detail)
         ? null
         : {
             projectCwd: project.workspaceRoot,

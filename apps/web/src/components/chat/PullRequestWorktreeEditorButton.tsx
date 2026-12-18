@@ -85,7 +85,14 @@ export function usePullRequestWorktreeEditorButton({
     do {
       const listed = await readRefs({
         environmentId,
-        input: { cwd: projectCwd, query: headBranch, refKind: "local", cursor },
+        input: {
+          cwd: projectCwd,
+          query: headBranch,
+          refKind: "local",
+          cursor,
+          // The server caches which worktree holds each branch; a checkout may have switched since.
+          refresh: cursor === undefined,
+        },
       });
       if (listed._tag !== "Success") {
         reportFailure(gt`Couldn't read the branches for #${{ number }}`, listed);

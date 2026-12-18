@@ -23,6 +23,7 @@ export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
 source "$NVM_DIR/nvm.sh" >/dev/null 2>&1
 node_version="$(sed -n 's/^ *"node": "\(.*\)"$/\1/p' package.json | head -1)"
 nvm install "$node_version" >/dev/null && nvm use "$node_version" >/dev/null
+command -v vp >/dev/null || npm install --global vite-plus >/dev/null
 
 set -euo pipefail
 
@@ -48,10 +49,11 @@ For apps/web/src/i18n/translations/*.json: take upstream's file and re-add this 
 
 say "Installing dependencies"
 vp i
+export PATH="$repo_root/node_modules/.bin:$PATH"
 
 say "Checking"
 vp run check:changed
-vp test run --project browser apps/web/src/components/chat/ThreadDetailsPrRow.browser.test.tsx
+(cd apps/web && vp test run --project browser src/components/chat/ThreadDetailsPrRow.browser.test.tsx)
 
 monitor="native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor"
 if [[ ! -x "$monitor" ]] || ! git diff --quiet "$old_base" "$target" -- native/resource-monitor; then
